@@ -236,6 +236,19 @@ if(STRATA_BUILD_POLY AND STRATA_NATIVE_EXPERTS AND (STRATA_ENABLE_CUDA OR STRATA
   else()
     set(_strata_poly_driver CUDA::cuda_driver)
   endif()
+  # GCC/Clang-specific; other compilers use the default link resolution.
+  if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" OR CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+    execute_process(
+      COMMAND ${CMAKE_CXX_COMPILER} -print-file-name=libstdc++.so
+      OUTPUT_VARIABLE _strata_libstdcxx_so
+      OUTPUT_STRIP_TRAILING_WHITESPACE
+      RESULT_VARIABLE _strata_libstdcxx_rc)
+    if(_strata_libstdcxx_rc EQUAL 0 AND EXISTS "${_strata_libstdcxx_so}")
+      target_link_libraries(strata-poly PRIVATE "${_strata_libstdcxx_so}")
+    else()
+      message(WARNING "Could not locate libstdc++ using ${CMAKE_CXX_COMPILER}; linking with the default resolution")
+    endif()
+  endif()
   target_link_libraries(strata-poly PRIVATE strata_poly_mmq strata_kernels strata_spec strata_quant
                                            ${_strata_gpu_blas_target} ${_strata_gpu_runtime_target}
                                            ${_strata_poly_driver}
