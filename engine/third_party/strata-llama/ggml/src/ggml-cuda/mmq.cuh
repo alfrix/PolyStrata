@@ -2,6 +2,13 @@
 
 #include "common.cuh"
 
+// LOCAL EXPERIMENT (#340, GTX 1660 Ti / TU116, no tensor cores): compile the MMQ kernels' dp4a path
+// instead of the emulated IMMA one.  Not upstream material: RTX 20-series is also sm_75 and does have
+// tensor cores, where this would be slower; a proper gate needs a device check or both instantiations.
+// The host side agrees in use_mma_data_layout(const int cc) below.  Revert with:
+//   git -C engine/third_party/strata-llama checkout -- ggml/src/ggml-cuda/mmq.cuh
+#undef TURING_MMA_AVAILABLE
+
 #include <climits>
 #include <cstdint>
 
@@ -187,7 +194,8 @@ struct ggml_cuda_mmq_config {
 
     // TODO transition all combinations of GPUs and quantizations to the MMA data layout.
     __host__ int use_mma_data_layout(const int cc) const {
-        if (amd_mfma_available(cc) || amd_wmma_available(cc) || turing_mma_available(cc)) {
+        // LOCAL EXPERIMENT (#340): NVIDIA never takes the MMA layout in this build (see the #undef above); AMD unchanged.
+        if (amd_mfma_available(cc) || amd_wmma_available(cc)) {
             return true;
         }
         return false;
