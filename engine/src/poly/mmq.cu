@@ -6,6 +6,11 @@
 #include "mmq.cuh"
 #include "quantize.cuh"
 
+#if STRATA_POLY_MMQ_TURING_DP4A
+#include "mmq_turing_dp4a.hpp"
+#include "turing_tc.hpp"
+#endif
+
 #include <cstdlib>
 #include <stdexcept>
 #include <string>
@@ -67,6 +72,11 @@ Mmq::~Mmq() { delete (ggml_backend_cuda_context*) ctx_; }
 bool Mmq::fits(int type, int64_t w_rows, int64_t w_cols) {
     const ggml_type t = (ggml_type) type;
     const auto& dev = ggml_cuda_info().devices[ggml_cuda_get_device()];
+#if STRATA_POLY_MMQ_TURING_DP4A
+    // A Turing card without tensor cores (GTX 16 / Quadro T series, #340) runs the MMQ types on the dp4a
+    // variant, whose tiles are sized for the dp4a layout rather than the emulated IMMA one.
+    if (turing_no_tensor_cores() && mmq_turing_dp4a::covers(type)) return mmq_turing_dp4a::fits(type, w_rows, w_cols);
+#endif
     switch (t) {
 #define X(T) case GGML_TYPE_##T:
         STRATA_POLY_MMQ_TYPES(X)
@@ -108,6 +118,9 @@ bool Mmq::half_sums(int type) {
 // of tiles, and a fixup adds the parts
 bool Mmq::split_exact(int type, int64_t w_rows) {
     const ggml_type t = (ggml_type) type;
+#if STRATA_POLY_MMQ_TURING_DP4A
+    if (turing_no_tensor_cores() && mmq_turing_dp4a::covers(type)) return mmq_turing_dp4a::split_exact(type, w_rows);
+#endif
     const bool fallback = w_rows % 128 != 0;
     const int cc = ggml_cuda_info().devices[ggml_cuda_get_device()].cc;
 #if STRATA_POLY_NVFP4
@@ -163,6 +176,15 @@ void Mmq::mul(const void* w, int type, int64_t w_rows, int64_t w_cols, size_t st
               int64_t ld_dst, void* stream, const int32_t* from) {
     if (from) throw std::logic_error("strata-poly prompt product: llama.cpp's tiles read no rows by index");
     if (n <= 0 || max_rows <= 0) return;
+#if STRATA_POLY_MMQ_TURING_DP4A
+    // The dp4a variant for a Turing card without tensor cores (#340); `from` is null here (above), which
+    // is all mul() takes, so the bridge gets Mmq::mul()'s arguments unchanged plus this launch's context.
+    if (turing_no_tensor_cores() && mmq_turing_dp4a::covers(type)) {
+        mmq_turing_dp4a::mul(ctx_, w, type, w_rows, w_cols, stride, n, xq, bounds, ids, total_rows, max_rows, dst,
+                             ld_dst, stream);
+        return;
+    }
+#endif
     const ggml_type t = (ggml_type) type;
     // the matrices are the channels of x; the tokens' rows are the columns of y and of dst
     mmq_args a = {};
